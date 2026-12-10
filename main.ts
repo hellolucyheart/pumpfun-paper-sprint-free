@@ -21,8 +21,9 @@
 //   - the creator has not sold anything yet.
 // The first stake is 0.2 SOL. A position may then take at most two extra
 // 0.1 SOL tranches, each only after the price has risen 5% past the last
-// buy, at least two slots later, and while the last ten slots of tape still
-// show net buying — add to strength, never to a falling knife.
+// buy, at least two slots later, while the last ten slots of tape still
+// show net buying — and never while the price sits below the entry price:
+// add to strength, never to a falling knife.
 //
 // Getting out: sell everything at +25%, cut at -30%, never hold longer than
 // 60 slots, and leave the moment the creator sells. Gains are measured
@@ -81,6 +82,8 @@ type Coin = {
   tape: Tick[]; // recent trades, pruned to the flow window
   buys: number; // buy orders placed so far
   spent: bigint; // lamports committed in buy orders so far
+  entryQuote: bigint; // vq at the first buy's decision (never top up below it)
+  entryTokens: bigint; // vt at the first buy's decision
   lastQuote: bigint; // vq at the last buy's decision
   lastTokens: bigint; // vt at the last buy's decision
   lastSlot: number; // slot the last buy was decided
@@ -171,6 +174,8 @@ function makeBot(): Parameters<typeof runBot>[0] {
       tape: [],
       buys: 0,
       spent: 0n,
+      entryQuote: 0n,
+      entryTokens: 1n,
       lastQuote: 0n,
       lastTokens: 1n,
       lastSlot: 0,
@@ -311,6 +316,9 @@ function makeBot(): Parameters<typeof runBot>[0] {
           if (slot - coin.lastSlot < CFG.delaySlots) continue;
           const risen = vq * coin.lastTokens * BPS >= coin.lastQuote * vt * (BPS + CFG.stepBps);
           if (!risen) continue;
+          // Never top up a position sitting below its entry price.
+          const aboveEntry = vq * coin.entryTokens >= coin.entryQuote * vt;
+          if (!aboveEntry) continue;
           if (flowSum(coin, slot) < 0n) continue;
           const room = state.maxBuyLamports(coin.mint);
           const size = CFG.addSize < room ? CFG.addSize : room;
@@ -338,6 +346,8 @@ function makeBot(): Parameters<typeof runBot>[0] {
         cash -= size + fee;
         coin.buys += 1;
         coin.spent += size;
+        coin.entryQuote = vq;
+        coin.entryTokens = vt;
         coin.lastQuote = vq;
         coin.lastTokens = vt;
         coin.lastSlot = slot;
